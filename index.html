@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Elektronik Devre Simülatörü (MNA + Newton-Raphson)</title>
+<style>
+  :root {
+    --bg-dark: #0f172a;
+    --bg-panel: #1e293b;
+    --bg-input: #0f172a;
+    --border: #334155;
+    --text-main: #f8fafc;
+    --text-muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-hover: #0284c7;
+    --green: #22c55e;
+    --yellow: #facc15;
+    --red: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, sans-serif; }
+  body { background: var(--bg-dark); color: var(--text-main); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+  /* Üst Araç Çubuğu */
+  header {
+    background: var(--bg-panel); border-bottom: 1px solid var(--border);
+    padding: 8px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; z-index: 10;
+  }
+  .brand { font-weight: 700; color: var(--accent); font-size: 15px; margin-right: 8px; display: flex; align-items: center; gap: 6px; }
+  .toolbar-group { display: flex; align-items: center; gap: 4px; background: var(--bg-dark); padding: 4px; border-radius: 6px; border: 1px solid var(--border); }
+  button, select {
+    background: transparent; color: var(--text-main); border: 1px solid transparent;
+    padding: 5px 10px; border-radius: 4px; font-size: 12px; cursor: pointer; transition: 0.15s;
+  }
+  button:hover { background: #334155; }
+  button.active { background: var(--accent); color: #0f172a; font-weight: 600; }
+  button.danger:hover { background: var(--red); color: white; }
+  select { background: var(--bg-panel); border: 1px solid var(--border); outline: none; }
+
+  /* Ana Düzen */
+  .main-container { display: flex; flex: 1; overflow: hidden; }
+  .workspace { flex: 1; display: flex; flex-direction: column; position: relative; }
+  canvas#circuitCanvas { flex: 1; background: #0b1120; cursor: crosshair; display: block; }
+
+  /* Alt Osiloskop Alanı */
+  .scope-panel {
+    height: 220px; background: #060a14; border-top: 2px solid var(--border);
+    display: flex; flex-direction: column;
+  }
+  .scope-header {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 4px 12px; background: var(--bg-panel); border-bottom: 1px solid var(--border); font-size: 12px;
+  }
+  .scope-legend { display: flex; gap: 14px; align-items: center; }
+  .legend-item { display: flex; align-items: center; gap: 5px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  canvas#scopeCanvas { flex: 1; width: 100%; display: block; }
+
+  /* Sağ Özellikler Paneli */
+  aside.props-panel {
+    width: 300px; background: var(--bg-panel); border-left: 1px solid var(--border);
+    padding: 14px; display: flex; flex-direction: column; gap: 12px; overflow-y: auto;
+  }
+  .panel-title { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+  .prop-group { display: flex; flex-direction: column; gap: 5px; }
+  .prop-group label { font-size: 12px; color: var(--text-muted); display: flex; justify-content: space-between; }
+  .prop-group input[type="number"], .prop-group input[type="text"], .prop-group select {
+    background: var(--bg-input); border: 1px solid var(--border); color: var(--text-main);
+    padding: 6px 8px; border-radius: 4px; font-size: 13px; width: 100%;
+  }
+  .prop-group input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .info-box {
+    background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.25);
+    padding: 10px; border-radius: 6px; font-size: 12px; line-height: 1.5; color: #cbd5e1;
+  }
+  .readout-card {
+    background: var(--bg-dark); border: 1px solid var(--border); border-radius: 6px; padding: 10px;
+    font-family: 'Consolas', monospace; font-size: 12px; display: flex; flex-direction: column; gap: 4px;
+  }
+  .hint-bar {
+    position: absolute; top: 10px; left: 10px; background: rgba(15, 23, 42, 0.85);
+    border: 1px solid var(--border); padding: 6px 10px; border-radius: 5px; font-size: 12px; color: var(--text-muted); pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">⚡ DevreLab</div>
+
+  <div class="toolbar-group" id="toolButtons">
+    <button data-tool="select" class="active" title="Eleman Seç / Düzenle">↖ Seç</button>
+    <button data-tool="wire" title="İletken Tel Çiz">╱ Tel</button>
+    <button data-tool="resistor" title="Direnç Ekle">⏛ Direnç</button>
+    <button data-tool="diode" title="Diyot Ekle">▷| Diyot</button>
+    <button data-tool="zener" title="Zener Diyot Ekle">▷⫿ Zener</button>
+    <button data-tool="capacitor" title="Kondansatör Ekle">┤├ Kondansatör</button>
+    <button data-tool="ac" title="AC / Fonksiyon Kaynağı">∿ Kaynak</button>
+    <button data-tool="dc" title="DC Gerilim Kaynağı">⎓ DC Kaynak</button>
+    <button data-tool="gnd" title="Toprak (0V Referans)">⏚ Toprak</button>
+    <button data-tool="probe" title="Çıkış Probu (Vout)">📍 Prob (Vout)</button>
+  </div>
+
+  <div class="toolbar-group">
+    <span style="font-size:12px; color:var(--text-muted); padding:0 6px;">Hazır Devre:</span>
+    <select id="presetSelect">
+      <option value="pos_clipper">Pozitif Kırpıcı (Seri Diyot)</option>
+      <option value="biased_clipper">Kutuplamalı İki Yönlü Kırpıcı</option>
+      <option value="pos_clamper">Pozitif Kenetleyici (Clamper)</option>
+      <option value="neg_clamper">Negatif Kenetleyici (Clamper)</option>
+      <option value="half_rect">Yarım Dalga Doğrultucu + Filtre</option>
+      <option value="full_rect">Tam Dalga Köprü Doğrultucu</option>
+      <option value="doubler">Gerilim İkileyici (Villard)</option>
+      <option value="zener_reg">Zener Diyot Gerilim Regülatörü</option>
+      <option value="empty">Boş Tuval (Sıfırdan Kur)</option>
+    </select>
+  </div>
+
+  <div class="toolbar-group">
+    <button id="btnRunPause" class="active">⏸ Duraklat</button>
+    <button id="btnReset">↺ Sıfırla</button>
+    <button id="btnDelete" class="danger">🗑 Seçileni Sil</button>
+  </div>
+</header>
+
+<div class="main-container">
+  <div class="workspace">
+    <div class="hint-bar" id="hintBar">Eleman üzerine tıklayarak parametrelerini (R, Is, n, Vz, Frekans) sağ panelden değiştirebilirsiniz.</div>
+    <canvas id="circuitCanvas"></canvas>
+
+    <div class="scope-panel">
+      <div class="scope-header">
+        <div class="scope-legend">
+          <strong>OSİLOSKOP</strong>
+          <span class="legend-item"><span class="dot" style="background:#38bdf8;"></span> Vin (Kaynak)</span>
+          <span class="legend-item"><span class="dot" style="background:#22c55e;"></span> Vout (Prob)</span>
+          <span id="scopeStats" style="color:var(--text-muted); font-family:monospace;"></span>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <label style="font-size:12px; display:flex; align-items:center; gap:4px; cursor:pointer;">
+            <input type="checkbox" id="xyModeToggle"> X-Y Transfer Modu (Vout vs Vin)
+          </label>
+          <select id="voltScaleSelect">
+            <option value="2">2 V/div</option>
+            <option value="5" selected>5 V/div</option>
+            <option value="10">10 V/div</option>
+            <option value="20">20 V/div</option>
+          </select>
+        </div>
+      </div>
+      <canvas id="scopeCanvas"></canvas>
+    </div>
+  </div>
+
+  <aside class="props-panel" id="propsPanel">
+    <div class="panel-title">Bileşen Parametreleri</div>
+    <div id="propContent">
+      <div class="info-box">
+        Devre şemasından bir <b>Direnç</b>, <b>Diyot</b>, <b>Kondansatör</b> veya <b>Kaynak</b> seçin.
+        <br><br>
+        • <b>Çizim:</b> Üst menüden eleman seçip ızgara üzerinde sürükleyerek çizin.<br>
+        • <b>Silme:</b> Elemanı seçip <i>Delete</i> tuşuna basın.
+      </div>
+    </div>
+
+    <div class="panel-title" style="margin-top:auto;">Anlık Düğüm & Eleman Ölçümü</div>
+    <div class="readout-card" id="liveReadout">
+      <div>Durum: Çözücü Hazır</div>
+      <div>V_in: 0.00 V</div>
+      <div>V_out: 0.00 V</div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const GRID = 25;
+  const VT = 0.02585; // 300K'da Termal Gerilim (kT/q)
+
+  const circuitCanvas = document.getElementById('circuitCanvas');
+  const ctx = circuitCanvas.getContext('2d');
+  const scopeCanvas = document.getElementById('scopeCanvas');
+  const sctx = scopeCanvas.getContext('2d');
+
+  let components = [];
+  let selectedId = null;
+  let currentTool = 'select';
+  let isDrawing = false;
+  let dragStart = null;
+  let dragCurrent = null;
+  let simRunning = true;
+  let simTime = 0;
+  let scopeHistory = [];
+  const MAX_HISTORY = 600;
+
+  let lastVin = 0, lastVout = 0;
+
+  // Hazır Diyot Modelleri
+  const DIODE_MODELS = {
+    '1N4148': { name: '1N4148 (Silisyum Hızlı)', Is: 2.52e-9, n: 1.75 },
+    '1N4007': { name: '1N4007 (Silisyum Doğrultucu)', Is: 7.02e-9, n: 1.80 },
+    '1N5819': { name: '1N5819 (Schottky ~0.3V)', Is: 2.2e-5, n: 1.08 },
+    '1N34A':  { name: '1N34A (Germanyum ~0.25V)', Is: 2.0e-6, n: 1.30 },
+    'CUSTOM': { name: 'Özel Parametre (Manuel)', Is: 1e-12, n: 1.0 }
+  };
+
+  function resizeCanvases() {
+    circuitCanvas.width = circuitCanvas.parentElement.clientWidth;
+    circuitCanvas.height = circuitCanvas.parentElement.clientHeight - 220;
+    scopeCanvas.width = scopeCanvas.parentElement.clientWidth;
+    scopeCanvas.height = scopeCanvas.parentElement.clientHeight - 30;
+  }
+  window.addEventListener('resize', resizeCanvases);
+  resizeCanvases();
+
+  function snap(val) { return Math.round(val / GRID) * GRID; }
+  function uid() { return Math.random().toString(36).substr(2, 9); }
+
+  function createComponent(type, x1, y1, x2, y2, opts = {}) {
+    const base = { id: uid(), type, x1, y1, x2, y2, current: 0, vDiff: 0 };
+    if (type === 'resistor') return { ...base, r: opts.r ?? 1000 };
+    if (type === 'diode') return { ...base, model: opts.model ?? '1N4148', Is: opts.Is ?? 2.52e-9, n: opts.n ?? 1.75 };
+    if (type === 'zener') return { ...base, Is: opts.Is ?? 2.52e-9, n: opts.n ?? 1.75, Vz: opts.Vz ?? 5.1 };
+    if (type === 'capacitor') return { ...base, c: opts.c ?? 10e-6, vPrev: 0 };
+    if (type === 'ac') return { ...base, wave: opts.wave ?? 'sine', amp: opts.amp ?? 10, freq: opts.freq ?? 50, offset: opts.offset ?? 0 };
+    if (type === 'dc') return { ...base, dc: opts.dc ?? 3.3 };
+    if (type === 'gnd') return { ...base, x2: x1, y2: y1 + GRID };
+    if (type === 'probe') return { ...base, x2: x1, y2: y1 };
+    return base;
+  }
+
+  // Hazır Devre Şablonları
+  function loadPreset(name) {
+    components = [];
+    selectedId = null;
+    simTime = 0;
+    scopeHistory = [];
+
+    const cx = snap(circuitCanvas.width / 2) - 100;
+    const cy = snap(circuitCanvas.height / 2);
+
+    if (name === 'pos_clipper') {
+      components.push(
+        createComponent('ac', cx - 100, cy + 50, cx - 100, cy - 50, { amp: 10, freq: 50 }),
+        createComponent('gnd', cx - 100, cy + 50, cx - 100, cy + 75),
+        createComponent('resistor', cx - 100, cy - 50, cx + 25, cy - 50, { r: 1000 }),
+        createComponent('diode', cx + 25, cy - 50, cx + 25, cy + 50, { model: '1N4148', Is: 2.52e-9, n: 1.75 }),
+        createComponent('gnd', cx + 25, cy + 50, cx + 25, cy + 75),
+        createComponent('wire', cx + 25, cy - 50, cx + 100, cy - 50),
+        createComponent('probe', cx + 100, cy - 50, cx + 100, cy - 50)
+      );
+    } else if (name === 'biased_clipper') {
+      components.push(
+        createComponent('ac', cx - 125, cy + 75, cx - 125, cy - 50, { amp: 12, freq: 50 }),
+        createComponent('gnd', cx - 125, cy + 75, cx - 125, cy + 100),
+        createComponent('resistor', cx - 125, cy - 50, cx, cy - 50, { r: 1000 }),
+        // Sol dal: Pozitif kırpıcı (+3V)
+        createComponent('diode', cx, cy - 50, cx, cy + 25, { model: '1N4148', Is: 2.52e-9, n: 1.75 }),
+        createComponent('dc', cx, cy + 75, cx, cy + 25, { dc: 3.0 }),
+        createComponent('gnd', cx, cy + 75, cx, cy + 100),
+        // Sağ dal: Negatif kırpıcı (-5V)
+        createComponent('wire', cx, cy - 50, cx + 100, cy - 50),
+        createComponent('diode', cx + 100, cy + 25, cx + 100, cy - 50, { model: '1N4148', Is: 2.52e-9, n: 1.75 }),
+        createComponent('dc', cx + 100, cy + 25, cx + 100, cy + 75, { dc: 5.0 }),
+        createComponent('gnd', cx + 100, cy + 75, cx + 100, cy + 100),
+        createComponent('wire', cx + 100, cy - 50, cx + 175, cy - 50),
+        createComponent('probe', cx + 175, cy - 50, cx + 175, cy - 50)
+      );
+    } else if (name === 'pos_clamper') {
+      components.push(
+        createComponent('ac', cx - 125, cy + 50, cx - 125, cy - 50, { amp: 8, freq: 50 }),
+        createComponent('gnd', cx - 125, cy + 50, cx - 125, cy + 75),
+        createComponent('capacitor', cx - 125, cy - 50, cx, cy - 50, { c: 47e-6 }),
+        createComponent('diode', cx, cy + 50, cx, cy - 50, { model: '1N4148', Is: 2.52e-9, n: 1.75 }),
+        createComponent('gnd', cx, cy + 50, cx, cy + 75),
+        createComponent('wire', cx, cy - 50, cx + 100, cy - 50),
+        createComponent('resistor', cx + 100, cy - 50, cx + 100, cy + 50, { r: 22000 }),
+        createComponent('gnd', cx + 100, cy + 50, cx + 100, cy + 75),
+        createComponent('probe', cx + 100, cy - 50, cx + 100, cy - 50)
+      );
+    } else if (name === 'neg_clamper') {
+      components.push(
+        createComponent('ac', cx - 125, cy + 50, cx - 125, cy - 50, { amp: 8, freq: 50 }),
+        createComponent('gnd', cx - 125, cy + 50, cx - 125, cy + 75),
+        createComponent('capacitor', cx - 125, cy - 50, cx, cy - 50, { c: 47e-6 }),
+        createComponent('diode', cx, cy - 50, cx, cy + 50, { model: '1N4148', Is: 2.52e-9, n: 1.75 }),
+        createComponent('gnd', cx, cy + 50, cx, cy + 75),
+        createComponent('wire', cx, cy - 50, cx + 100, cy - 50),
+        createComponent('resistor', cx + 100, cy - 50, cx + 100, cy + 50, { r: 22000 }),
+        createComponent('gnd', cx + 100, cy + 50, cx + 100, cy + 75),
+        createComponent('probe', cx + 100, cy - 50, cx + 100, cy - 50)
+      );
+    } else if (name === 'half_rect') {
+      components.push(
+        createComponent('ac', cx - 125, cy + 50, cx - 125, cy - 50, { amp: 10, freq: 50 }),
+        createComponent('gnd', cx - 125, cy + 50, cx - 125, cy + 75),
+        createComponent('diode', cx - 125, cy - 50, cx, cy - 50, { model: '1N4007', Is: 7.02e-9, n: 1.8 }),
+        createComponent('capacitor', cx, cy - 50, cx, cy + 50, { c: 22e-6 }),
+        createComponent('gnd', cx, cy + 50, cx, cy + 75),
+        createComponent('wire', cx, cy - 50, cx + 100, cy - 50),
+        createComponent('resistor', cx + 100, cy - 50, cx + 100, cy + 50, { r: 2200 }),
+        createComponent('gnd', cx + 100, cy + 50, cx + 100, cy + 75),
+        createComponent('probe', cx + 100, cy - 50, cx + 100, cy - 50)
+      );
+    } else if (name === 'full_rect') {
+      // Köprü Doğrultucu
+      components.push(
+        createComponent('ac', cx - 150, cy + 75, cx - 150, cy - 75, { amp: 10, freq: 50 }),
+        createComponent('gnd', cx - 150, cy + 75, cx - 150, cy + 100),
+        createComponent('wire', cx - 150, cy - 75, cx - 50, cy - 75),
+        createComponent('wire', cx - 150, cy + 75, cx - 50, cy + 75),
+        // Köprü diyotları
+        createComponent('diode', cx - 50, cy - 75, cx + 50, cy - 75, { model: '1N4007' }),
+        createComponent('diode', cx - 50, cy + 75, cx + 50, cy - 75, { model: '1N4007' }),
+        createComponent('diode', cx + 50, cy + 75, cx - 50, cy - 75, { model: '1N4007' }),
+        createComponent('diode', cx + 50, cy + 75, cx - 50, cy + 75, { model: '1N4007' }),
+        createComponent('gnd', cx + 50, cy + 75, cx + 50, cy + 100),
+        createComponent('wire', cx + 50, cy - 75, cx + 150, cy - 75),
+        createComponent('resistor', cx + 150, cy - 75, cx + 150, cy + 75, { r: 1000 }),
+        createComponent('gnd', cx + 150, cy + 75, cx + 150, cy + 100),
+        createComponent('probe', cx + 150, cy - 75, cx + 150, cy - 75)
+      );
+    } else if (name === 'doubler') {
+      components.push(
+        createComponent('ac', cx - 150, cy + 50, cx - 150, cy - 50, { amp: 6, freq: 50 }),
+        createComponent('gnd', cx - 150, cy + 50, cx - 150, cy + 75),
+        createComponent('capacitor', cx - 150, cy - 50, cx - 25, cy - 50, { c: 47e-6 }),
+        createComponent('diode', cx - 25, cy + 50, cx - 25, cy - 50, { model: '1N4148' }),
+        createComponent('gnd', cx - 25, cy + 50, cx - 25, cy + 75),
+        createComponent('diode', cx - 25, cy - 50, cx + 100, cy - 50, { model: '1N4148' }),
+        createComponent('capacitor', cx + 100, cy - 50, cx + 100, cy + 50, { c: 47e-6 }),
+        createComponent('gnd', cx + 100, cy + 50, cx + 100, cy + 75),
+        createComponent('wire', cx + 100, cy - 50, cx + 175, cy - 50),
+        createComponent('resistor', cx + 175, cy - 50, cx + 175, cy + 50, { r: 47000 }),
+        createComponent('gnd', cx + 175, cy + 50, cx + 175, cy + 75),
+        createComponent('probe', cx + 175, cy - 50, cx + 175, cy - 50)
+      );
+    } else if (name === 'zener_reg') {
+      components.push(
+        createComponent('ac', cx - 125, cy + 50, cx - 125, cy - 50, { amp: 12, freq: 50 }),
+        createComponent('gnd', cx - 125, cy + 50, cx - 125, cy + 75),
+        createComponent('resistor', cx - 125, cy - 50, cx, cy - 50, { r: 470 }),
+        createComponent('zener', cx, cy + 50, cx, cy - 50, { Vz: 5.1 }),
+        createComponent('gnd', cx, cy + 50, cx, cy + 75),
+        createComponent('wire', cx, cy - 50, cx + 100, cy - 50),
+        createComponent('resistor', cx + 100, cy - 50, cx + 100, cy + 50, { r: 2200 }),
+        createComponent('gnd', cx + 100, cy + 50, cx + 100, cy + 75),
+        createComponent('probe', cx + 100, cy - 50, cx + 100, cy - 50)
+      );
+    }
+    renderProps();
+  }
+
+  // MNA + Newton-Raphson Çözücü
+  function solveStep(dt) {
+    if (components.length === 0) return;
+
+    // 1. Düğümleri (Node) birleştir (Union-Find)
+    const nodeMap = new Map();
+    let nodeCount = 0;
+    function getNodeId(x, y) {
+      const key = `${x},${y}`;
+      if (!nodeMap.has(key)) nodeMap.set(key, nodeCount++);
+      return nodeMap.get(key);
+    }
+
+    components.forEach(c => {
+      c.n1 = getNodeId(c.x1, c.y1);
+      c.n2 = getNodeId(c.x2, c.y2);
+    });
+
+    const parent = Array.from({ length: nodeCount }, (_, i) => i);
+    function find(i) { return parent[i] === i ? i : (parent[i] = find(parent[i])); }
+    function union(a, b) { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb; }
+
+    let gndRoot = -1;
+    components.forEach(c => {
+      if (c.type === 'wire') union(c.n1, c.n2);
+      if (c.type === 'gnd') {
+        if (gndRoot === -1) gndRoot = find(c.n1);
+        else union(gndRoot, c.n1);
+      }
+    });
+
+    if (gndRoot === -1) return; // Toprak yoksa çözme
+    gndRoot = find(gndRoot);
+
+    const activeRoots = [];
+    const rootToIdx = new Map();
+    for (let i = 0; i < nodeCount; i++) {
+      const r = find(i);
+      if (r !== gndRoot && !rootToIdx.has(r)) {
+        rootToIdx.set(r, activeRoots.length);
+        activeRoots.push(r);
+      }
+    }
+
+    const N = activeRoots.length;
+    const vSources = components.filter(c => c.type === 'ac' || c.type === 'dc');
+    const M = vSources.length;
+    const size = N + M;
+    if (size === 0) return;
+
+    function idxOf(node) {
+      const r = find(node);
+      return r === gndRoot ? -1 : rootToIdx.get(r);
+    }
+
+    // Düğüm gerilimleri vektörü (önceki adımdan sıcak başlangıç)
+    let xVec = new Float64Array(size);
+
+    // Newton-Raphson İterasyonu (Doğrusal Olmayan Diyotlar İçin)
+    for (let iter = 0; iter < 25; iter++) {
+      const A = Array.from({ length: size }, () => new Float64Array(size));
+      const b = new Float64Array(size);
+
+      // Çok küçük sızıntı iletkenliği (tekil matris önleyici)
+      for (let i = 0; i < N; i++) A[i][i] += 1e-11;
+
+      components.forEach(c => {
+        const u = idxOf(c.n1);
+        const v = idxOf(c.n2);
+
+        if (c.type === 'resistor') {
+          const g = 1 / Math.max(c.r, 1e-3);
+          if (u >= 0) A[u][u] += g;
+          if (v >= 0) A[v][v] += g;
+          if (u >= 0 && v >= 0) { A[u][v] -= g; A[v][u] -= g; }
+        } else if (c.type === 'capacitor') {
+          // Geri Euler Eşdeğeri: G_eq = C/dt, I_eq = G_eq * vPrev
+          const geq = c.c / dt;
+          const ieq = geq * (c.vPrev || 0);
+          if (u >= 0) { A[u][u] += geq; b[u] += ieq; }
+          if (v >= 0) { A[v][v] += geq; b[v] -= ieq; }
+          if (u >= 0 && v >= 0) { A[u][v] -= geq; A[v][u] -= geq; }
+        } else if (c.type === 'diode' || c.type === 'zener') {
+          const vu = u >= 0 ? xVec[u] : 0;
+          const vv = v >= 0 ? xVec[v] : 0;
+          let vd = vu - vv;
+
+          // İleri yön Shockley modeli
+          const nVt = (c.n || 1.75) * VT;
+          const vdClamped = Math.min(vd, 0.85);
+          const expTerm = Math.exp(vdClamped / nVt);
+          let id = c.Is * (expTerm - 1);
+          let gd = (c.Is / nVt) * expTerm + 1e-11;
+
+          // Zener ters kırılma bölgesi
+          if (c.type === 'zener') {
+            const vz = c.Vz || 5.1;
+            const vRev = -vd - vz;
+            if (vRev > -0.5) {
+              const vRevClamped = Math.min(vRev, 0.8);
+              const expZ = Math.exp(vRevClamped / nVt);
+              id -= c.Is * (expZ - 1);
+              gd += (c.Is / nVt) * expZ;
+            }
+          }
+
+          const ieq = id - gd * vd;
+          if (u >= 0) { A[u][u] += gd; b[u] -= ieq; }
+          if (v >= 0) { A[v][v] += gd; b[v] += ieq; }
+          if (u >= 0 && v >= 0) { A[u][v] -= gd; A[v][u] -= gd; }
+        }
+      });
+
+      // Gerilim Kaynakları (MNA genişletmesi)
+      vSources.forEach((vs, k) => {
+        const u = idxOf(vs.n1); // - kutup
+        const v = idxOf(vs.n2); // + kutup
+        const row = N + k;
+
+        let val = 0;
+        if (vs.type === 'dc') {
+          val = vs.dc;
+        } else {
+          const w = 2 * Math.PI * vs.freq * simTime;
+          if (vs.wave === 'sine') val = vs.amp * Math.sin(w) + vs.offset;
+          else if (vs.wave === 'square') val = (Math.sin(w) >= 0 ? vs.amp : -vs.amp) + vs.offset;
+          else if (vs.wave === 'triangle') val = ((2 * vs.amp / Math.PI) * Math.asin(Math.sin(w))) + vs.offset;
+        }
+
+        if (v >= 0) { A[v][row] += 1; A[row][v] += 1; }
+        if (u >= 0) { A[u][row] -= 1; A[row][u] -= 1; }
+        b[row] = val;
+      });
+
+      const nextX = gaussianElimination(A, b);
+      if (!nextX) break;
+
+      let maxDiff = 0;
+      for (let i = 0; i < size; i++) {
+        maxDiff = Math.max(maxDiff, Math.abs(nextX[i] - xVec[i]));
+      }
+      xVec = nextX;
+      if (maxDiff < 1e-6) break;
+    }
+
+    // Düğüm gerilimlerini bileşenlere aktar
+    let vinVal = 0, voutVal = 0;
+    let foundProbe = false;
+
+    components.forEach(c => {
+      const u = idxOf(c.n1);
+      const v = idxOf(c.n2);
+      const vu = u >= 0 ? xVec[u] : 0;
+      const vv = v >= 0 ? xVec[v] : 0;
+      c.vDiff = vu - vv;
+
+      if (c.type === 'capacitor') c.vPrev = c.vDiff;
+      if (c.type === 'resistor') c.current = c.vDiff / c.r;
+      if (c.type === 'ac') vinVal = vv - vu;
+      if (c.type === 'probe') { voutVal = vu; foundProbe = true; }
+    });
+
+    if (!foundProbe && components.length > 0) voutVal = vinVal;
+    lastVin = vinVal;
+    lastVout = voutVal;
+  }
+
+  function gaussianElimination(A, b) {
+    const n = b.length;
+    for (let i = 0; i < n; i++) {
+      let maxRow = i;
+      for (let k = i + 1; k < n; k++) {
+        if (Math.abs(A[k][i]) > Math.abs(A[maxRow][i])) maxRow = k;
+      }
+      [A[i], A[maxRow]] = [A[maxRow], A[i]];
+      [b[i], b[maxRow]] = [b[maxRow], b[i]];
+
+      if (Math.abs(A[i][i]) < 1e-15) return null;
+
+      for (let k = i + 1; k < n; k++) {
+        const factor = A[k][i] / A[i][i];
+        b[k] -= factor * b[i];
+        for (let j = i; j < n; j++) A[k][j] -= factor * A[i][j];
+      }
+    }
+    const x = new Float64Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let sum = 0;
+      for (let j = i + 1; j < n; j++) sum += A[i][j] * x[j];
+      x[i] = (b[i] - sum) / A[i][i];
+    }
+    return x;
+  }
+
+  // Çizim Fonksiyonları
+  function drawCircuit() {
+    ctx.clearRect(0, 0, circuitCanvas.width, circuitCanvas.height);
+
+    // Izgara noktaları
+    ctx.fillStyle = '#1e293b';
+    for (let x = 0; x < circuitCanvas.width; x += GRID) {
+      for (let y = 0; y < circuitCanvas.height; y += GRID) {
+        ctx.fillRect(x - 1, y - 1, 2, 2);
+      }
+    }
+
+    components.forEach(c => drawComponent(c, c.id === selectedId));
+
+    if (isDrawing && dragStart && dragCurrent) {
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(dragStart.x, dragStart.y);
+      ctx.lineTo(dragCurrent.x, dragCurrent.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawComponent(c, isSelected) {
+    ctx.save();
+    const color = isSelected ? '#facc15' : '#e2e8f0';
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = isSelected ? 2.8 : 2;
+
+    const dx = c.x2 - c.x1;
+    const dy = c.y2 - c.y1;
+    const len = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+
+    if (c.type === 'wire') {
+      ctx.strokeStyle = isSelected ? '#facc15' : '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(c.x1, c.y1);
+      ctx.lineTo(c.x2, c.y2);
+      ctx.stroke();
+    } else if (c.type === 'gnd') {
+      ctx.beginPath();
+      ctx.moveTo(c.x1, c.y1);
+      ctx.lineTo(c.x1, c.y1 + 14);
+      ctx.moveTo(c.x1 - 12, c.y1 + 14); ctx.lineTo(c.x1 + 12, c.y1 + 14);
+      ctx.moveTo(c.x1 - 8, c.y1 + 19); ctx.lineTo(c.x1 + 8, c.y1 + 19);
+      ctx.moveTo(c.x1 - 4, c.y1 + 24); ctx.lineTo(c.x1 + 4, c.y1 + 24);
+      ctx.stroke();
+    } else if (c.type === 'probe') {
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath();
+      ctx.arc(c.x1, c.y1, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = 'bold 12px sans-serif';
+      ctx.fillText('Vout', c.x1 + 10, c.y1 - 8);
+    } else if (len > 0) {
+      ctx.translate(c.x1, c.y1);
+      ctx.rotate(angle);
+
+      const mid = len / 2;
+      const bodyHalf = Math.min(22, len * 0.35);
+
+      // Uç kablolar
+      ctx.beginPath();
+      ctx.moveTo(0, 0); ctx.lineTo(mid - bodyHalf, 0);
+      ctx.moveTo(mid + bodyHalf, 0); ctx.lineTo(len, 0);
+      ctx.stroke();
+
+      if (c.type === 'resistor') {
+        ctx.strokeRect(mid - bodyHalf, -7, bodyHalf * 2, 14);
+        drawLabel(ctx, formatVal(c.r, 'Ω'), mid, -13, angle);
+      } else if (c.type === 'capacitor') {
+        ctx.beginPath();
+        ctx.moveTo(mid - 4, -12); ctx.lineTo(mid - 4, 12);
+        ctx.moveTo(mid + 4, -12); ctx.lineTo(mid + 4, 12);
+        ctx.stroke();
+        drawLabel(ctx, formatVal(c.c, 'F'), mid, -16, angle);
+      } else if (c.type === 'diode' || c.type === 'zener') {
+        ctx.beginPath();
+        ctx.moveTo(mid - 10, -10);
+        ctx.lineTo(mid - 10, 10);
+        ctx.lineTo(mid + 10, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(mid + 10, -10);
+        ctx.lineTo(mid + 10, 10);
+        if (c.type === 'zener') {
+          ctx.lineTo(mid + 15, 13);
+          ctx.moveTo(mid + 10, -10);
+          ctx.lineTo(mid + 5, -13);
+        }
+        ctx.stroke();
+        const tag = c.type === 'zener' ? `Vz=${c.Vz}V` : (c.model || 'D');
+        drawLabel(ctx, tag, mid, -15, angle);
+      } else if (c.type === 'ac' || c.type === 'dc') {
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(mid, 0, 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = color;
+        ctx.font = 'bold 12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (c.type === 'ac') {
+          ctx.fillText('~', mid, 0);
+          drawLabel(ctx, `${c.amp}V ${c.freq}Hz`, mid, -22, angle);
+        } else {
+          ctx.fillText('+', mid + 7, 0);
+          ctx.fillText('-', mid - 7, 0);
+          drawLabel(ctx, `${c.dc}V`, mid, -22, angle);
+        }
+      }
+    }
+
+    ctx.restore();
+
+    // Bağlantı noktaları
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(c.x1, c.y1, 3, 0, Math.PI * 2);
+    ctx.arc(c.x2, c.y2, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawLabel(ctx, text, x, y, angle) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(-angle);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  }
+
+  function drawScope() {
+    const w = scopeCanvas.width;
+    const h = scopeCanvas.height;
+    const vDiv = parseFloat(document.getElementById('voltScaleSelect').value);
+    const xyMode = document.getElementById('xyModeToggle').checked;
+    const pxPerVolt = (h / 2) / (vDiv * 2.5);
+
+    sctx.clearRect(0, 0, w, h);
+
+    // Izgara
+    sctx.strokeStyle = '#1e293b';
+    sctx.lineWidth = 1;
+    const stepY = vDiv * pxPerVolt;
+    for (let y = h / 2; y < h; y += stepY) { sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(w, y); sctx.stroke(); }
+    for (let y = h / 2; y > 0; y -= stepY) { sctx.beginPath(); sctx.moveTo(0, y); sctx.lineTo(w, y); sctx.stroke(); }
+    for (let x = 0; x < w; x += 50) { sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, h); sctx.stroke(); }
+
+    // Merkez eksenleri
+    sctx.strokeStyle = '#475569';
+    sctx.beginPath();
+    sctx.moveTo(0, h / 2); sctx.lineTo(w, h / 2);
+    if (xyMode) { sctx.moveTo(w / 2, 0); sctx.lineTo(w / 2, h); }
+    sctx.stroke();
+
+    if (scopeHistory.length < 2) return;
+
+    if (xyMode) {
+      // X-Y Transfer Eğrisi (Vout vs Vin)
+      sctx.strokeStyle = '#facc15';
+      sctx.lineWidth = 2;
+      sctx.beginPath();
+      scopeHistory.forEach((pt, i) => {
+        const px = w / 2 + pt.vin * pxPerVolt;
+        const py = h / 2 - pt.vout * pxPerVolt;
+        if (i === 0) sctx.moveTo(px, py);
+        else sctx.lineTo(px, py);
+      });
+      sctx.stroke();
+    } else {
+      // Zaman Domeni: Vin (Mavi)
+      sctx.strokeStyle = '#38bdf8';
+      sctx.lineWidth = 1.8;
+      sctx.beginPath();
+      scopeHistory.forEach((pt, i) => {
+        const px = (i / MAX_HISTORY) * w;
+        const py = h / 2 - pt.vin * pxPerVolt;
+        if (i === 0) sctx.moveTo(px, py);
+        else sctx.lineTo(px, py);
+      });
+      sctx.stroke();
+
+      // Zaman Domeni: Vout (Yeşil)
+      sctx.strokeStyle = '#22c55e';
+      sctx.lineWidth = 2.2;
+      sctx.beginPath();
+      scopeHistory.forEach((pt, i) => {
+        const px = (i / MAX_HISTORY) * w;
+        const py = h / 2 - pt.vout * pxPerVolt;
+        if (i === 0) sctx.moveTo(px, py);
+        else sctx.lineTo(px, py);
+      });
+      sctx.stroke();
+    }
+
+    const vouts = scopeHistory.map(p => p.vout);
+    const maxV = Math.max(...vouts).toFixed(2);
+    const minV = Math.min(...vouts).toFixed(2);
+    document.getElementById('scopeStats').textContent = `| Vout_max: ${maxV}V  Vout_min: ${minV}V`;
+  }
+
+  function formatVal(val, unit) {
+    if (val >= 1e6) return (val / 1e6).toFixed(1) + 'M' + unit;
+    if (val >= 1e3) return (val / 1e3).toFixed(1) + 'k' + unit;
+    if (val >= 1) return val.toFixed(1) + unit;
+    if (val >= 1e-3) return (val * 1e3).toFixed(1) + 'm' + unit;
+    if (val >= 1e-6) return (val * 1e6).toFixed(1) + 'µ' + unit;
+    if (val >= 1e-9) return (val * 1e9).toFixed(1) + 'n' + unit;
+    return (val * 1e12).toFixed(1) + 'p' + unit;
+  }
+
+  // Sağ Panel Özellik Düzenleyici
+  function renderProps() {
+    const container = document.getElementById('propContent');
+    const c = components.find(item => item.id === selectedId);
+    if (!c) {
+      container.innerHTML = `<div class="info-box">Parametrelerini değiştirmek istediğiniz bileşene tıklayın (Direnç, Diyot Is/n, Zener Vz, Kondansatör, Kaynak).</div>`;
+      return;
+    }
+
+    let html = `<div style="font-weight:600; color:#facc15; margin-bottom:6px;">Seçili: ${c.type.toUpperCase()}</div>`;
+
+    if (c.type === 'resistor') {
+      html += `
+        <div class="prop-group">
+          <label>Direnç Değeri (Ω) <span>${formatVal(c.r, 'Ω')}</span></label>
+          <input type="number" id="inpR" value="${c.r}" step="10" min="1">
+          <input type="range" id="rngR" min="1" max="6" step="0.05" value="${Math.log10(c.r)}">
+        </div>`;
+    } else if (c.type === 'capacitor') {
+      html += `
+        <div class="prop-group">
+          <label>Kapasitans (µF) <span>${formatVal(c.c, 'F')}</span></label>
+          <input type="number" id="inpC" value="${(c.c * 1e6).toFixed(3)}" step="0.1" min="0.001">
+        </div>`;
+    } else if (c.type === 'diode') {
+      html += `
+        <div class="prop-group">
+          <label>Hazır Diyot Modeli</label>
+          <select id="selDiodeModel">
+            ${Object.entries(DIODE_MODELS).map(([k, v]) => `<option value="${k}" ${c.model === k ? 'selected' : ''}>${v.name}</option>`).join('')}
+          </select>
+        </div>
+        <div class="prop-group">
+          <label>Ters Doyma Akımı Is (A) <span>${c.Is.toExponential(2)} A</span></label>
+          <input type="text" id="inpIs" value="${c.Is.toExponential(2)}">
+          <input type="range" id="rngIs" min="-15" max="-3" step="0.1" value="${Math.log10(c.Is)}">
+        </div>
+        <div class="prop-group">
+          <label>İdealite Faktörü (n) <span>${c.n}</span></label>
+          <input type="number" id="inpN" value="${c.n}" step="0.05" min="1" max="3">
+        </div>
+        <div class="info-box" style="margin-top:6px;">
+          <b>İpucu:</b> Is değerini artırmak diyotun iletime geçme eşik gerilimini (V<sub>D</sub>) düşürür.
+        </div>`;
+    } else if (c.type === 'zener') {
+      html += `
+        <div class="prop-group">
+          <label>Zener Kırılma Gerilimi Vz (V)</label>
+          <input type="number" id="inpVz" value="${c.Vz}" step="0.1" min="0.5">
+        </div>
+        <div class="prop-group">
+          <label>Doyma Akımı Is (A)</label>
+          <input type="text" id="inpIs" value="${c.Is.toExponential(2)}">
+        </div>`;
+    } else if (c.type === 'ac') {
+      html += `
+        <div class="prop-group">
+          <label>Dalga Biçimi</label>
+          <select id="selWave">
+            <option value="sine" ${c.wave === 'sine' ? 'selected' : ''}>Sinüs Dalgası</option>
+            <option value="square" ${c.wave === 'square' ? 'selected' : ''}>Kare Dalga</option>
+            <option value="triangle" ${c.wave === 'triangle' ? 'selected' : ''}>Üçgen Dalga</option>
+          </select>
+        </div>
+        <div class="prop-group">
+          <label>Genlik Vp (V)</label>
+          <input type="number" id="inpAmp" value="${c.amp}" step="0.5">
+        </div>
+        <div class="prop-group">
+          <label>Frekans (Hz)</label>
+          <input type="number" id="inpFreq" value="${c.freq}" step="5" min="1">
+        </div>
+        <div class="prop-group">
+          <label>DC Ofset (V)</label>
+          <input type="number" id="inpOffset" value="${c.offset}" step="0.5">
+        </div>`;
+    } else if (c.type === 'dc') {
+      html += `
+        <div class="prop-group">
+          <label>DC Gerilim (V)</label>
+          <input type="number" id="inpDc" value="${c.dc}" step="0.1">
+        </div>`;
+    }
+
+    container.innerHTML = html;
+
+    // Event dinleyicileri
+    const bind = (id, fn) => { const el = document.getElementById(id); if (el) el.addEventListener('input', fn); };
+    bind('inpR', e => { c.r = Math.max(1, parseFloat(e.target.value) || 1); renderProps(); });
+    bind('rngR', e => { c.r = Math.round(Math.pow(10, parseFloat(e.target.value))); renderProps(); });
+    bind('inpC', e => { c.c = Math.max(1e-12, (parseFloat(e.target.value) || 1) * 1e-6); });
+    bind('selDiodeModel', e => {
+      c.model = e.target.value;
+      if (DIODE_MODELS[c.model]) { c.Is = DIODE_MODELS[c.model].Is; c.n = DIODE_MODELS[c.model].n; }
+      renderProps();
+    });
+    bind('inpIs', e => { const val = parseFloat(e.target.value); if (val > 0) { c.Is = val; c.model = 'CUSTOM'; } });
+    bind('rngIs', e => { c.Is = Math.pow(10, parseFloat(e.target.value)); c.model = 'CUSTOM'; renderProps(); });
+    bind('inpN', e => { c.n = Math.max(1, parseFloat(e.target.value) || 1); });
+    bind('inpVz', e => { c.Vz = Math.max(0.5, parseFloat(e.target.value) || 5.1); });
+    bind('selWave', e => { c.wave = e.target.value; });
+    bind('inpAmp', e => { c.amp = parseFloat(e.target.value) || 0; });
+    bind('inpFreq', e => { c.freq = Math.max(1, parseFloat(e.target.value) || 50); });
+    bind('inpOffset', e => { c.offset = parseFloat(e.target.value) || 0; });
+    bind('inpDc', e => { c.dc = parseFloat(e.target.value) || 0; });
+  }
+
+  // Fare Etkileşimi
+  circuitCanvas.addEventListener('mousedown', e => {
+    const rect = circuitCanvas.getBoundingClientRect();
+    const x = snap(e.clientX - rect.left);
+    const y = snap(e.clientY - rect.top);
+
+    if (currentTool === 'select') {
+      const hit = components.find(c => distToSegment({ x: e.clientX - rect.left, y: e.clientY - rect.top }, { x: c.x1, y: c.y1 }, { x: c.x2, y: c.y2 }) < 14);
+      selectedId = hit ? hit.id : null;
+      renderProps();
+    } else if (currentTool === 'gnd' || currentTool === 'probe') {
+      const comp = createComponent(currentTool, x, y, x, y);
+      components.push(comp);
+      selectedId = comp.id;
+      renderProps();
+    } else {
+      isDrawing = true;
+      dragStart = { x, y };
+      dragCurrent = { x, y };
+    }
+  });
+
+  circuitCanvas.addEventListener('mousemove', e => {
+    if (!isDrawing) return;
+    const rect = circuitCanvas.getBoundingClientRect();
+    dragCurrent = { x: snap(e.clientX - rect.left), y: snap(e.clientY - rect.top) };
+  });
+
+  circuitCanvas.addEventListener('mouseup', () => {
+    if (isDrawing && dragStart && dragCurrent) {
+      if (dragStart.x !== dragCurrent.x || dragStart.y !== dragCurrent.y) {
+        const comp = createComponent(currentTool, dragStart.x, dragStart.y, dragCurrent.x, dragCurrent.y);
+        components.push(comp);
+        selectedId = comp.id;
+        renderProps();
+      }
+    }
+    isDrawing = false;
+    dragStart = null;
+    dragCurrent = null;
+  });
+
+  function distToSegment(p, v, w) {
+    const l2 = (v.x - w.x) ** 2 + (v.y - w.y) ** 2;
+    if (l2 === 0) return Math.hypot(p.x - v.x, p.y - v.y);
+    let t = ((p.x - v.x) * (w.x - v.x) + (p.y - v.y) * (w.y - v.y)) / l2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(p.x - (v.x + t * (w.x - v.x)), p.y - (v.y + t * (w.y - v.y)));
+  }
+
+  // Üst Menü Kontrolleri
+  document.querySelectorAll('#toolButtons button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#toolButtons button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentTool = btn.dataset.tool;
+    });
+  });
+
+  document.getElementById('presetSelect').addEventListener('change', e => loadPreset(e.target.value));
+
+  document.getElementById('btnRunPause').addEventListener('click', e => {
+    simRunning = !simRunning;
+    e.target.textContent = simRunning ? '⏸ Duraklat' : '▶ Devam Et';
+    e.target.classList.toggle('active', simRunning);
+  });
+
+  document.getElementById('btnReset').addEventListener('click', () => {
+    simTime = 0;
+    scopeHistory = [];
+    components.forEach(c => { if (c.type === 'capacitor') c.vPrev = 0; });
+  });
+
+  function deleteSelected() {
+    if (!selectedId) return;
+    components = components.filter(c => c.id !== selectedId);
+    selectedId = null;
+    renderProps();
+  }
+  document.getElementById('btnDelete').addEventListener('click', deleteSelected);
+  window.addEventListener('keydown', e => { if (e.key === 'Delete') deleteSelected(); });
+
+  // Ana Simülasyon Döngüsü
+  function loop() {
+    if (simRunning) {
+      const subSteps = 12;
+      const dt = 0.00015;
+      for (let s = 0; s < subSteps; s++) {
+        simTime += dt;
+        solveStep(dt);
+      }
+      scopeHistory.push({ vin: lastVin, vout: lastVout });
+      if (scopeHistory.length > MAX_HISTORY) scopeHistory.shift();
+
+      const sel = components.find(c => c.id === selectedId);
+      const selInfo = sel ? `<div>Seçili Gerilim Farkı: ${sel.vDiff.toFixed(3)} V</div>` : '';
+      document.getElementById('liveReadout').innerHTML = `
+        <div>Zaman: ${(simTime * 1000).toFixed(1)} ms</div>
+        <div style="color:#38bdf8;">Vin: ${lastVin.toFixed(2)} V</div>
+        <div style="color:#22c55e;">Vout: ${lastVout.toFixed(2)} V</div>
+        ${selInfo}
+      `;
+    }
+
+    drawCircuit();
+    drawScope();
+    requestAnimationFrame(loop);
+  }
+
+  loadPreset('pos_clipper');
+  loop();
+})();
+</script>
+</body>
+</html>
